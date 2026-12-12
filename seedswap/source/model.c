@@ -523,7 +523,6 @@ void lib_load(Library *L) {
                 ini_get(ini, "name", g->name, sizeof(g->name));
                 ini_get(ini, "publisher", g->publisher, sizeof(g->publisher));
                 ini_get(ini, "version", g->version, sizeof(g->version));
-                // Builds before this took a .nup's binary fields for text and saved them.
                 if (!pkg_text_ok(g->name, sizeof(g->name))) g->name[0] = 0;
                 if (!pkg_text_ok(g->publisher, sizeof(g->publisher))) g->publisher[0] = 0;
                 if (!pkg_text_ok(g->version, sizeof(g->version))) g->version[0] = 0;
