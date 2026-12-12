@@ -601,7 +601,10 @@ bool convert_run(Library *L, const ConvertPlan *plan, int program, bool allow_ol
     } else if (words_state == CW_NONE) app_log("convert %s: Nintendo's settings: %s", id, words_why);
     bool checks = nothers && fixes_checks_other_saves(main_nso);
     unsigned fx_changed = 0;
-    nfix += fixes_apply(c->program_id, others, nothers, auto_logo, mods, nmods, fixes + nfix, 12 - nfix, &fx_changed);
+    bool merged_romfs = nt && nt->merged_romfs;
+    if (merged_romfs) app_log("convert %s: merged Switch 2 Edition data, keeping native RomFS selection", id);
+    nfix += fixes_apply(c->program_id, others, nothers, auto_logo, merged_romfs, mods, nmods, fixes + nfix,
+                        12 - nfix, &fx_changed);
     changed |= fx_changed;
     if (nothers && !checks) {
         char line[200];

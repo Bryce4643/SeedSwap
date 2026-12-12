@@ -90,6 +90,49 @@ static bool name_is(const Nup *n, const uint8_t *e, const char *s) {
     return rd32(e + 4) == strlen(s) && !memcmp(n->names + rd32(e), s, strlen(s));
 }
 
+static const uint8_t *nonempty_child(const Nup *n, const uint8_t *dir, const char *name, bool folder) {
+    if (!dir) return NULL;
+    for (uint32_t i = 0; i < rd32(dir + 12); i++) {
+        uint32_t v = child_at(n, (uint64_t)rd32(dir + 8) + i);
+        if ((v < n->ndirs) != folder) continue;
+        const uint8_t *e = folder ? dir_at(n, v) : file_at(n, v - n->ndirs);
+        if (name_is(n, e, name) && (folder ? rd32(e + 12) : rd64(e + 8))) return e;
+    }
+    return NULL;
+}
+
+static const uint8_t *upgrade_version(const Nup *n, const uint8_t *system) {
+    const uint8_t *v = nonempty_child(n, system, "AocUpgradeVersion.txt", false);
+    return v ? v : nonempty_child(n, system, "AoCUpgradeVersion.txt", false);
+}
+
+static void select_merged_romfs(Nup *n, uint64_t tid, uint64_t s1) {
+    const NupTitle *base = nup_base(n);
+    if (base->title_id != tid) return;
+    NupTitle *t = &n->titles[n->newest];
+    const uint8_t *root = dir_at(n, t->romfs);
+    const uint8_t *system = nonempty_child(n, root, "System", true);
+    if (!system) return;
+    bool mask_only = t->update && n->base != n->newest && rd32(root + 12) == 1 && rd32(system + 12) == 1 &&
+                     nonempty_child(n, system, "RegionLangMask.txt", false);
+    if (mask_only) system = nonempty_child(n, dir_at(n, base->romfs), "System", true);
+    const uint8_t *version = upgrade_version(n, system);
+    const uint8_t *heap = nonempty_child(n, system, "HeapSize", true);
+    if (!version || !nonempty_child(n, system, "AddressTable", true) ||
+        !nonempty_child(n, heap, "Product.Nin_NX_NVN.HeapDef.byml.zs", false) ||
+        !nonempty_child(n, heap, "Product.Nin_Ounce_NVN2.HeapDef.byml.zs", false)) return;
+    for (int i = 0; i < n->count; i++) {
+        const NupTitle *a = &n->titles[i];
+        if (!a->addon) continue;
+        uint64_t app_id = (a->title_id & ~0xfffull) - 0x1000;
+        if (app_id != s1 && app_id != (tid & ~0xfffull)) continue;
+        const uint8_t *other = upgrade_version(n, nonempty_child(n, dir_at(n, a->romfs), "System", true));
+        if (other && memcmp(version + 0x20, other + 0x20, 32)) return;
+    }
+    if (mask_only) n->under = n->base;
+    t->merged_romfs = true;
+}
+
 static bool rd(Nup *n, uint64_t off, void *buf, size_t len) {
     if (!len) return true;
     if (off + len > n->size || off + len < off) return false;
@@ -336,13 +379,14 @@ Nup *nup_open(NupReadFn read, void *user, uint64_t size, char *err, size_t errn)
                     n->under = k;
                     break;
                 }
+            for (int k = 0; n->under >= 0 && k < n->count; k++)
+                if (n->titles[k].update && n->titles[k].romfs != NUP_NONE &&
+                    n->titles[k].title_id == (n->titles[n->under].title_id | 0x800) &&
+                    (!n->titles[n->under].update || n->titles[k].version > n->titles[n->under].version))
+                    n->under = k;
+            if (n->under < 0) select_merged_romfs(n, tid, s1);
         }
     }
-    for (int k = 0; n->under >= 0 && k < n->count; k++)
-        if (n->titles[k].update && n->titles[k].romfs != NUP_NONE &&
-            n->titles[k].title_id == (n->titles[n->under].title_id | 0x800) &&
-            (!n->titles[n->under].update || n->titles[k].version > n->titles[n->under].version))
-            n->under = k;
     n->cache = malloc(CHUNK);
     return n;
 bad:
@@ -811,6 +855,7 @@ static bool build_plan(Nup *n, const NupTitle *t, Build *b, char *err, size_t er
     b->file_parent = malloc(4 * (size_t)cap_f);
     if (!b->dir || !b->dir_parent || !b->dir_meta || !b->dir2 || !b->file || !b->file_parent) goto nomem;
     const NupTitle *under = t->addon ? NULL : nup_under(n);
+    if (under == t) under = NULL;
     b->dir[0] = under ? under->romfs : t->romfs;
     b->dir2[0] = under ? t->romfs : NONE;
     b->dir_parent[0] = 0;
