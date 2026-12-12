@@ -5,10 +5,6 @@ game you have installed, or puts them on the HOME menu with their own icon.
 
 Needs firmware 23.0.1 and kaiHEN 20261201.1.
 
-> [!NOTE]
-> **Work in progress.** This is a project I keep changing. The **[latest release](../../releases/latest)**
-> is the one to use. Things move around between versions.
-
 > [!WARNING]
 > **SeedSwap can brick your console.** It's rare, but it can happen. It runs under kaiHEN, with full
 > access to the system, and changes saves and files on the SD card. Use it at your own risk.
