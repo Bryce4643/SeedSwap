@@ -17,9 +17,17 @@ What it changes (found by bytes, `source/sig.c`):
   Loader always checks them against the key in `main.npdm`.
 - A Switch 2 game dumped in the Switch 1 format opens as Switch 2 content.
 
-The last two run as small programs in unused gaps of FS's code.
+- Applet guard (`source/guard.c`, kaiHEN issue 41): while any RomFS mod is mounted, LayeredFS's hook runs for
+  every RomFS open on the console, and the software keyboard, error and controller applets and the HOME menu
+  can freeze in it. FS's three hooked RomFS opens now skip the hook when the RomFS belongs to a system program
+  (program IDs below 0x0100000000010000, and the 0x04 equivalents); games keep their mods. It needs
+  LayeredFS's hooks to be there and FS 23.0.1, and does nothing otherwise. RomFS mods for system programs
+  (themes, for example) don't load while it's on.
+
+The last two signature patches and the applet guard run as small programs in unused gaps of FS's code.
 
 Files: `SD:/kaihen/config/seedswap-sig.txt` (`on`/`off`, set by SeedSwap),
+`SD:/kaihen/config/seedswap-applet-guard.txt` (`off` turns the applet guard off; it's on otherwise),
 `SD:/kaihen/seedswap-sig-status.txt` (what it did, and where FS's process came from).
 
 Build: `bash plugin/build.sh` in `seedswap/`, with Docker and the ounce-devkit image (`../README.md`). It
