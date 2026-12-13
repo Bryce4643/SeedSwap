@@ -113,8 +113,8 @@ static void select_merged_romfs(Nup *n, uint64_t tid, uint64_t s1) {
     const uint8_t *root = dir_at(n, t->romfs);
     const uint8_t *system = nonempty_child(n, root, "System", true);
     if (!system) return;
-    bool mask_only = t->update && n->base != n->newest && rd32(root + 12) == 1 && rd32(system + 12) == 1 &&
-                     nonempty_child(n, system, "RegionLangMask.txt", false);
+    bool mask_only = t->update && n->base != n->newest && base->romfs != NUP_NONE && rd32(root + 12) == 1 &&
+                     rd32(system + 12) == 1 && nonempty_child(n, system, "RegionLangMask.txt", false);
     if (mask_only) system = nonempty_child(n, dir_at(n, base->romfs), "System", true);
     const uint8_t *version = upgrade_version(n, system);
     const uint8_t *heap = nonempty_child(n, system, "HeapSize", true);
