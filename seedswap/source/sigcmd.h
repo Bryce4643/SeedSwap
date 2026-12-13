@@ -8,6 +8,7 @@
 #define SIGCMD_SETTING "/kaihen/config/seedswap-sig.txt"
 #define SIGCMD_STATUS_FILE "/kaihen/seedswap-sig-status.txt"
 #define SIGCMD_GUARD_SETTING "/kaihen/config/seedswap-applet-guard.txt"
+#define SIGCMD_START_SETTING "/kaihen/config/seedswap-auto-start.txt"
 
 enum {
     SIGCMD_GET_STATUS = 0,
