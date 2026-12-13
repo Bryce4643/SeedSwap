@@ -179,6 +179,41 @@ static void repair_counts(Nup *n) {
     n->repaired = nw;
 }
 
+static int update_for_empty_base(const Nup *n, uint64_t id) {
+    int best = -1;
+    for (int i = 0; i < n->count; i++) {
+        const NupTitle *x = &n->titles[i];
+        if (x->update && (x->title_id & ~0x800ull) == id &&
+            (best < 0 || x->version > n->titles[best].version)) best = i;
+    }
+    return best;
+}
+
+static bool check_update_data(const Nup *n, const NupTitle *t, char *err, size_t errn) {
+    uint32_t *dirs = malloc(sizeof(*dirs) * n->ndirs);
+    if (!dirs) return fail(err, errn, "Not enough memory.");
+    uint32_t count = 1;
+    dirs[0] = t->romfs;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *d = dir_at(n, dirs[i]);
+        for (uint32_t k = 0; k < rd32(d + 12); k++) {
+            uint32_t v = child_at(n, (uint64_t)rd32(d + 8) + k);
+            if (v < n->ndirs) {
+                if (count >= n->ndirs) {
+                    free(dirs);
+                    return fail(err, errn, "The .nup's game data folders are damaged.");
+                }
+                dirs[count++] = v;
+            } else if (rd64(file_at(n, v - n->ndirs) + 8)) {
+                free(dirs);
+                return true;
+            }
+        }
+    }
+    free(dirs);
+    return fail(err, errn, "The .nup's update has no game data for its empty base.");
+}
+
 uint32_t nup_repaired(const Nup *n) { return n->repaired; }
 
 Nup *nup_open(NupReadFn read, void *user, uint64_t size, char *err, size_t errn) {
@@ -297,20 +332,23 @@ Nup *nup_open(NupReadFn read, void *user, uint64_t size, char *err, size_t errn)
         n->blob_off[i] = rd64(r + 32);
         n->blob_size[i] = rd32(r + 40);
         bool no_code = x->addon && x->exefs == NUP_NONE;
-        if (x->root >= n->ndirs || (!no_code && x->exefs >= n->ndirs) || x->romfs >= n->ndirs || parents[x->root] ||
-            n->blob_off[i] > size || n->blob_size[i] > size - n->blob_off[i] || n->blob_size[i] > META_MAX) {
+        bool no_data = kind == 0 && !(x->title_id & 0x800) && x->romfs == NUP_NONE;
+        if (x->root >= n->ndirs || parents[x->root] || (!no_code && x->exefs >= n->ndirs) ||
+            (!no_data && x->romfs >= n->ndirs) || n->blob_off[i] > size ||
+            n->blob_size[i] > size - n->blob_off[i] || n->blob_size[i] > META_MAX) {
             tree = false;
             break;
         }
         const uint8_t *root = dir_at(n, x->root);
-        bool ex = no_code, ro = false;
+        bool ex = no_code, ro = no_data;
         for (uint32_t k = 0; k < rd32(root + 12); k++) {
             uint32_t v = child_at(n, (uint64_t)rd32(root + 8) + k);
             ex |= v == x->exefs;
             ro |= v == x->romfs;
         }
         if (!ex || !ro || (!no_code && !name_is(n, dir_at(n, x->exefs), "exefs")) ||
-            !name_is(n, dir_at(n, x->romfs), "romfs")) {
+            (!no_data && !name_is(n, dir_at(n, x->romfs), "romfs")) ||
+            (no_data && (rd32(root + 12) != 1 || rd32(dir_at(n, x->exefs) + 12)))) {
             tree = false;
             break;
         }
@@ -358,7 +396,8 @@ Nup *nup_open(NupReadFn read, void *user, uint64_t size, char *err, size_t errn)
         goto bad;
     }
     n->newest = n->base;
-    for (int i = 0; n->base >= 0 && i < n->count; i++) {
+    bool empty_base = n->base >= 0 && n->titles[n->base].romfs == NUP_NONE;
+    for (int i = 0; n->base >= 0 && !empty_base && i < n->count; i++) {
         const NupTitle *x = &n->titles[i];
         const uint64_t base_id = n->titles[n->base].title_id;
         if (!x->update || x->exefs == NUP_NONE) continue;
@@ -370,13 +409,22 @@ Nup *nup_open(NupReadFn read, void *user, uint64_t size, char *err, size_t errn)
             (x_s2 == cur_s2 && x->version > n->titles[n->newest].version))
             n->newest = i;
     }
+    if (empty_base) {
+        n->newest = update_for_empty_base(n, nup_base(n)->title_id);
+        const NupTitle *t = nup_newest(n);
+        if (!t || !rd32(dir_at(n, t->exefs) + 12)) {
+            fail(err, errn, "The .nup has an empty base and needs a matching update with the game's code.");
+            goto bad;
+        }
+        if (!check_update_data(n, t, err, errn)) goto bad;
+    }
     if (n->newest >= 0) {
         uint64_t tid = n->titles[n->newest].title_id & ~0x800ull;
         if ((tid >> 56) == 0x04 && (tid & 0xfff) && (tid & 0xfff) < 0x10) {
             uint64_t s1 = (tid & 0x00fffffffffff000ull) | 0x0100000000000000ull;
             for (int k = 0; k < n->count; k++)
                 if (!n->titles[k].update && !n->titles[k].addon && n->titles[k].title_id == s1) {
-                    n->under = k;
+                    n->under = n->titles[k].romfs == NUP_NONE ? update_for_empty_base(n, s1) : k;
                     break;
                 }
             for (int k = 0; n->under >= 0 && k < n->count; k++)
@@ -847,6 +895,7 @@ static bool same_name(const Nup *n, const uint8_t *x, const uint8_t *y) {
 
 static bool build_plan(Nup *n, const NupTitle *t, Build *b, char *err, size_t errn) {
     memset(b, 0, sizeof(*b));
+    if (t->romfs == NUP_NONE) return fail(err, errn, "This part of the .nup has no game data.");
     uint64_t cap_f = n->nchildren + 1;
     b->dir = malloc(4 * (size_t)n->ndirs);
     b->dir_parent = malloc(4 * (size_t)n->ndirs);
