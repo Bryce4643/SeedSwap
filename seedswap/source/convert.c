@@ -855,7 +855,7 @@ bool convert_run(Library *L, const ConvertPlan *plan, int program, bool allow_ol
     }
     ini_add(f, &nf, "id", id);
     ini_add(f, &nf, "name", name);
-    ini_add(f, &nf, "publisher", have_ctl ? ctl.publisher : "");
+    ini_add(f, &nf, "publisher", have_ctl && ctl.publisher[0] ? ctl.publisher : c->publisher);
     ini_add(f, &nf, "version", version);
     snprintf(num, sizeof(num), "%lld", (long long)version_code);
     ini_add(f, &nf, "version_code", num);

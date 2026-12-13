@@ -9,6 +9,7 @@ typedef struct {
     int index;
     uint64_t program_id;
     char name[128];
+    char publisher[96];
     char note[160];
     bool with_update;
     uint64_t romfs_size;

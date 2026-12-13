@@ -1010,6 +1010,14 @@ static bool nup_has_missing_addon(const char *path, const Game *g) {
     return missing;
 }
 
+static bool name_is_publisher(const char *name, const char *publisher) {
+    size_t n = strlen(name);
+    const char *tail = strstr(name, " (program ");
+    if (tail && name[n - 1] == ')') n = (size_t)(tail - name);
+    while (n && name[n - 1] == ' ') n--;
+    return !n || (publisher[0] && strlen(publisher) == n && !strncasecmp(name, publisher, n));
+}
+
 static bool home_to_library(bool unhosted, bool *converted, char *warn, size_t warn_n) {
     Library *L = &U.lib;
     char err[400] = "";
@@ -1033,6 +1041,12 @@ static bool home_to_library(bool unhosted, bool *converted, char *warn, size_t w
                     (cp->program_id && cp->program_id != L->games[gi].title_id) ||
                     nup_has_missing_addon(U.home_nup, &L->games[gi]);
         if (!need) return true;
+    }
+    ConvertProgram *cp = &U.plan.programs[pi];
+    if (U.hs_id == (U.home.app_id & ~0xfffull)) {
+        if (U.hs_name[0] && name_is_publisher(cp->name, U.hs_publisher))
+            snprintf(cp->name, sizeof(cp->name), "%s", U.hs_name);
+        snprintf(cp->publisher, sizeof(cp->publisher), "%s", U.hs_publisher);
     }
     ConvertResult cres;
     memset(&cres, 0, sizeof(cres));

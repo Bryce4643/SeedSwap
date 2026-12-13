@@ -871,7 +871,7 @@ bool lib_dlc_remove(Library *L, int idx, char *err, size_t errn) {
 static const Host *holding_host(const Library *L, const Game *g) {
     const Host *h = lib_game_host(L, g);
     for (int i = 0; !h && i < L->hs.count; i++)
-        if (!strcmp(L->hs.list[i].active_id, g->id)) h = &L->hs.list[i];
+        if (L->hs.list[i].overlay_present && !strcmp(L->hs.list[i].active_id, g->id)) h = &L->hs.list[i];
     return h;
 }
 
@@ -934,6 +934,15 @@ bool lib_delete(Library *L, int idx, bool saves, char *err, size_t errn) {
     }
     app_log("deleted %s (%s) from the library: SD:%s, %d files, %lld bytes", g->name, g->id, gdir, st.files,
             (long long)st.bytes);
+    bool stale = false;
+    for (int i = 0; i < L->hs.count; i++) {
+        Host *h = &L->hs.list[i];
+        if (h->overlay_present || strcmp(h->active_id, g->id)) continue;
+        app_log("host %s: state.ini named %s, which wasn't in it; now it names the host itself", h->hex, g->id);
+        builtin_id(h, h->active_id, sizeof(h->active_id));
+        stale = true;
+    }
+    if (stale && !write_state(L, 0)) app_log("ERROR state.ini could not be written: %s", vfs_last_error());
     if (!saves || vfs_stat(VFS_SD, sdir, &d, NULL) != 0) return true;
     if (vfs_rmtree(VFS_SD, sdir) != 0) {
         snprintf(err, errn, "Its saves in SD:%s couldn't be deleted: %s", sdir, vfs_last_error());

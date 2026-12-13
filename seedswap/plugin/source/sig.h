@@ -41,13 +41,16 @@ typedef struct {
     uint32_t found;
     uint32_t on;
     uint32_t staged;
+    uint32_t adopted;
     int site_id[SIG_SITES];
     int cave_id[SIG_MAX_CAVES];
     int result;
     char why[96];
+    char note[96];
 } Sig;
 
 int sig_locate(Sig *s, const SigOps *ops, uint64_t base, uint64_t size);
 int sig_set(Sig *s, const SigOps *ops, uint32_t want);
+uint32_t sig_refresh(Sig *s, const SigOps *ops);
 int sig_program(const Sig *s, int f, uint8_t out[][16], int max);
 uint32_t sig_replacement(const Sig *s, int feature_index);

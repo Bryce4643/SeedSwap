@@ -30,6 +30,10 @@ What it changes (found by bytes, `source/sig.c`):
 
 The last two signature patches and the applet guard run as small programs in unused gaps of FS's code.
 
+When FS already has one of these patches byte for byte (from an earlier start of the plugin, say), the plugin
+counts it as on and doesn't write it again. It can't take those out, and it checks they're still there each
+time SeedSwap asks. Anything else in their place is left alone and the status file says so.
+
 Files: `SD:/kaihen/config/seedswap-sig.txt` (`on`/`off`, set by SeedSwap),
 `SD:/kaihen/config/seedswap-applet-guard.txt` (`off` turns the applet guard off; it's on otherwise),
 `SD:/kaihen/config/seedswap-auto-start.txt` (`off` stops it asking HEN for FS's process at start),
