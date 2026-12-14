@@ -104,6 +104,7 @@ static struct {
     char home_stub[96];
     char home_nup[320];
     int hs_nsp, hs_sel;
+    bool hs_prepared;
     bool hs_icon_only;
     uint64_t hs_id;
     uint64_t hs_app;
@@ -1098,7 +1099,7 @@ static void home_add_ownhost(const HomeTarget *t) {
     HomeInstall res;
     g_step_from = converted ? 0.9f : 0;
     g_step_to = 0.97f;
-    if (!home_install(U.home_base, home_update_path(), U.keys_path, t, nup ? NULL : U.hs_icon, nup ? 0 : U.hs_icon_n,
+    if (!home_install(U.home_base, home_update_path(), U.keys_path, t, nup && !U.prepared_dir[0] ? NULL : U.hs_icon, nup && !U.prepared_dir[0] ? 0 : U.hs_icon_n,
                       step_progress, &res, err, sizeof(err))) {
         message(C_BAD, "Not added", "It couldn't be put on HOME: %s%s%s", err,
                 converted ? "\n\nThe game is in the library." : "",
@@ -1169,7 +1170,7 @@ static void home_add_full(const HomeTarget *t0) {
     HomeInstall res;
     g_step_from = converted ? 0.4f : 0;
     g_step_to = 1;
-    bool ok = home_install(U.home_base, home_update_path(), U.keys_path, &t, nup ? NULL : U.hs_icon,
+    bool ok = home_install(U.home_base, home_update_path(), U.keys_path, &t, nup && !U.prepared_dir[0] ? NULL : U.hs_icon,
                            nup ? 0 : U.hs_icon_n, step_progress, &res, err, sizeof(err));
     char hidden[400] = "";
     if (ok) hide_notice(&res, hidden, sizeof(hidden));
@@ -2908,12 +2909,73 @@ static void home_offer_go(void) {
     home_add_text();
 }
 
+static void prepared_style_open(int gi, uint64_t app) {
+    hs_icon_clear();
+    img_free(&U.hs_dump_preview);
+    U.hs_has_dump_icon = false;
+    U.hs_nsp = 0;
+    U.hs_app = 0;
+    U.hs_sel = 0;
+    U.hs_icon_only = true;
+    U.hs_prepared = true;
+    U.hs_id = app & ~0xfffull;
+    U.hs_name[0] = U.hs_publisher[0] = U.hs_status[0] = 0;
+    U.hs_name_typed = false;
+    U.hs_store_languages = 0;
+    snprintf(U.hs_dump_name, sizeof(U.hs_dump_name), "%s", gi >= 0 ? U.lib.games[gi].name : "The prepared game");
+    char icon[260];
+    uint8_t *jpg = NULL;
+    size_t jn = 0;
+    snprintf(icon, sizeof(icon), "%s/%s/icon.jpg", GAMES_DIR, gi >= 0 ? U.lib.games[gi].id : "");
+    if (gi >= 0 && read_blob(VFS_SD, icon, 512 * 1024, (void **)&jpg, &jn)) {
+        U.hs_has_dump_icon = img_decode_jpeg(jpg, (int)jn, &U.hs_dump_preview);
+        if (!U.hs_has_dump_icon) memset(&U.hs_dump_preview, 0, sizeof(U.hs_dump_preview));
+        free(jpg);
+    }
+    home_style_show();
+}
+
+static void prepared_confirm(void) {
+    char gdir[160];
+    snprintf(gdir, sizeof(gdir), "%s", U.prepared_dir);
+    begin_progress("Reading the prepared game");
+    progress_cb(-1, gdir);
+    NspInfo none;
+    memset(&none, 0, sizeof(none));
+    home_where_probe();
+    for (int w = HOME_SD; w <= HOME_NAND; w++) home_choice_check((HomeWhere)w, &none);
+    U.dlg = DLG_NONE;
+    if (!U.home_ok[HOME_SD] && !U.home_ok[HOME_NAND]) {
+        U.home_nup[0] = 0;
+        U.prepared_dir[0] = 0;
+        U.prepared_skip = true;
+        message(C_BAD, "Can't add the prepared game to HOME", "%s\n\nSystem memory: %s\n\nIts files are in "
+                "SD:%s.", U.home_why[HOME_SD], U.home_why[HOME_NAND], gdir);
+        return;
+    }
+    U.home_where = U.home_ok[HOME_SD] ? HOME_SD : HOME_NAND;
+    U.home = U.home_info[U.home_where];
+    U.home_ours = home_is_ours(U.home.app_id);
+    U.act = ACT_HOME_ADD;
+    U.dlg = DLG_CONFIRM;
+    U.dlg_color = C_ACCENT;
+    snprintf(U.dlg_title, sizeof(U.dlg_title), "Add %s to HOME?", U.home.name);
+    home_add_text();
+    char body[sizeof(U.dlg_body)];
+    snprintf(body, sizeof(body), "Prepared on your PC and already in the library.\n\n%s\n\nB: not now. It's offered "
+             "again the next time SeedSwap starts.", U.dlg_body);
+    snprintf(U.dlg_body, sizeof(U.dlg_body), "%s", body);
+}
+
 static bool prepared_offer_next(void) {
     char dir[96];
     snprintf(dir, sizeof(dir), "%s/prepared", SS_ROOT);
     VfsEntry *e = NULL;
     int n = 0;
-    if (vfs_list(VFS_SD, dir, &e, &n) != 0) return false;
+    if (vfs_list(VFS_SD, dir, &e, &n) != 0) {
+        app_log("prepared: no SD:%s folder, so no game prepared on a PC is waiting", dir);
+        return false;
+    }
     bool offered = false;
     for (int i = 0; i < n && !offered; i++) {
         if (!e[i].is_dir) continue;
@@ -2921,7 +2983,10 @@ static bool prepared_offer_next(void) {
         snprintf(gdir, sizeof(gdir), "%s/%s", dir, e[i].name);
         snprintf(ini_p, sizeof(ini_p), "%s/prepared.ini", gdir);
         char *ini = read_text(VFS_SD, ini_p, 4096);
-        if (!ini) continue;
+        if (!ini) {
+            app_log("prepared: %s has no readable prepared.ini; skipped", gdir);
+            continue;
+        }
         uint64_t app = ini_get(ini, "title_id", v, sizeof(v)) ? strtoull(v, NULL, 16) : 0;
         bool have_base = ini_get(ini, "base", v, sizeof(v)) && v[0] && !strchr(v, '/');
         snprintf(base, sizeof(base), "%s/%s", gdir, v);
@@ -2952,37 +3017,11 @@ static bool prepared_offer_next(void) {
         U.hs_icon_n = 0;
         U.hs_store_languages = 0;
         U.home_remove_prompt = false;
-        begin_progress("Reading the prepared game");
-        progress_cb(-1, e[i].name);
         snprintf(U.home_base, sizeof(U.home_base), "%s", base);
         snprintf(U.home_update, sizeof(U.home_update), "%s", update);
         if (nup) snprintf(U.home_nup, sizeof(U.home_nup), "%s/prepared", gdir);
-        NspInfo none;
-        memset(&none, 0, sizeof(none));
-        home_where_probe();
-        for (int w = HOME_SD; w <= HOME_NAND; w++) home_choice_check((HomeWhere)w, &none);
-        U.dlg = DLG_NONE;
-        if (!U.home_ok[HOME_SD] && !U.home_ok[HOME_NAND]) {
-            U.home_nup[0] = 0;
-            U.prepared_skip = true;
-            message(C_BAD, "Can't add the prepared game to HOME", "%s\n\nSystem memory: %s\n\nIts files are in "
-                    "SD:%s.", U.home_why[HOME_SD], U.home_why[HOME_NAND], gdir);
-            free(e);
-            return true;
-        }
         snprintf(U.prepared_dir, sizeof(U.prepared_dir), "%s", gdir);
-        U.home_where = U.home_ok[HOME_SD] ? HOME_SD : HOME_NAND;
-        U.home = U.home_info[U.home_where];
-        U.home_ours = home_is_ours(U.home.app_id);
-        U.act = ACT_HOME_ADD;
-        U.dlg = DLG_CONFIRM;
-        U.dlg_color = C_ACCENT;
-        snprintf(U.dlg_title, sizeof(U.dlg_title), "Add %s to HOME?", U.home.name);
-        home_add_text();
-        char body[sizeof(U.dlg_body)];
-        snprintf(body, sizeof(body), "Prepared on your PC and already in the library.\n\n%s\n\nB: not now. It's offered "
-                 "again the next time SeedSwap starts.", U.dlg_body);
-        snprintf(U.dlg_body, sizeof(U.dlg_body), "%s", body);
+        prepared_style_open(game_by_title(app), app);
         offered = true;
     }
     free(e);
@@ -3187,6 +3226,8 @@ static void home_clean_open(void) {
 
 static void home_choose(void) {
     if (U.sel[TAB_HOME] >= U.home_count) {
+        U.prepared_skip = false;
+        if (ADD_TO_HOME && prepared_offer_next()) return;
         home_add_open();
         return;
     }
@@ -3808,6 +3849,11 @@ bool ui_input(uint64_t b) {
                     hs_icon_clear();
                 }
                 U.dlg = DLG_NONE;
+                if (U.hs_prepared) {
+                    U.hs_prepared = false;
+                    prepared_confirm();
+                    return true;
+                }
                 U.sel[TAB_CONVERT] = U.hs_nsp;
                 home_offer_go();
             }
@@ -3820,6 +3866,12 @@ bool ui_input(uint64_t b) {
             if (row == 2) hs_icon_clear();
         } else if (b & BTN_B) {
             U.dlg = DLG_NONE;
+            if (U.hs_prepared) {
+                U.hs_prepared = false;
+                U.home_nup[0] = 0;
+                U.prepared_dir[0] = 0;
+                U.prepared_skip = true;
+            }
         }
         return true;
     }
